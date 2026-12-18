@@ -433,7 +433,7 @@ function projectsView(v) {
 }
 
 // ---------------- Проект ----------------
-const TABS = [['chat', 'Чат'], ['over', 'Обзор'], ['docs', 'Документы'], ['files', 'Файлы'], ['tasks', 'Задачи'], ['cost', 'Смета'], ['src', 'Источники'], ['log', 'Журнал']];
+const TABS = [['chat', 'Чат'], ['over', 'Обзор'], ['memory', 'Память'], ['docs', 'Документы'], ['files', 'Файлы'], ['tasks', 'Задачи'], ['cost', 'Смета'], ['src', 'Источники'], ['log', 'Журнал']];
 function projectView(slug, tab, v) {
   const p = S.projects.get(slug);
   if (!p) { setBar('Проект', '', '#/'); v.innerHTML = `<div class="card"><div class="empty">${S.busy ? 'Загрузка…' : 'Проект не найден. Возможно, он ещё создаётся или удалён.'}</div></div>`; return; }
@@ -444,9 +444,116 @@ function projectView(slug, tab, v) {
   const seg = v.querySelector('.seg'), active = seg.querySelector('.on');
   if (active) seg.scrollLeft = active.offsetLeft - (seg.clientWidth - active.offsetWidth) / 2;
   const el = $('tab');
-  const views = { chat: chatTab, over: overTab, docs: docsTab, files: filesTab, tasks: tasksTab, cost: costTab, src: sourcesTab, log: logTab };
+  const views = { chat: chatTab, over: overTab, memory: memoryTab, docs: docsTab, files: filesTab, tasks: tasksTab, cost: costTab, src: sourcesTab, log: logTab };
   (views[tab] || chatTab)(p, f, el);
 }
+// Память проекта. Использует текущий снимок, не запрашивает двоичные файлы.
+function memoryTab(p, f, el) {
+  const pj = f['project.json'];
+  if (!pj || pj instanceof Error) {
+    el.textContent = 'Паспорт недоступен. Проверьте данные проекта.';
+    return;
+  }
+  const docs = f['documents.json']?.documents || [];
+  const log = [...(f['tasks.json']?.decisions || [])].reverse();
+  const costs = (f['cost.json']?.items || []).filter(i => ['Материалы','Покупное'].includes(i.group));
+  const groups = ['Паспорт','Решение','Узел','Материал','Контроль','Визуализация'];
+  const sections = new Map(['Паспорт','Файлы и допуски','Журнал решений','Узлы','Материалы','Проверки и виды'].map(k => [k, []]));
+  const add = (k,title,body,file) => sections.get(k).push({title,body,file});
+  const pending = pendingFor(p.slug).length;
+  const warning = [S.offline && 'Без связи',pending && 'В очереди изменений — '+pending,
+    (p.errors.length || Object.values(f).some(x => x instanceof Error)) && 'Есть ошибки данных. Сводка неполная'].filter(Boolean).join(' · ');
+  add('Паспорт',pj.name,[pj.status,pj.description,warning].filter(Boolean).join('\n'));
+  const keys = new Map();
+  for (const x of log) {
+    const body = [x.date+' · '+x.author,x.text].filter(Boolean).join('\n');
+    add('Журнал решений',x.title,body);
+    const match = /^\[(Паспорт|Узел|Материал|Контроль|Визуализация)\] (.+)$/.exec(x.title);
+    if (!match) continue;
+    const [,kind,name] = match, key = x.title.toLowerCase();
+    if (keys.has(key) && ['Паспорт','Материал','Узел'].includes(kind)) continue;
+    keys.set(key,true);
+    add(({Паспорт:'Паспорт',Узел:'Узлы',Материал:'Материалы'})[kind] || 'Проверки и виды',name,body);
+  }
+  for (const i of costs) add('Материалы',i.name,'Смета · '+i.qty+' '+i.unit+' × '+i.price+' ₽ без НДС\n'+(i.note || 'Источник цены не указан'));
+  for (const d of docs) {
+    const rev = d.revisions || [], allowed = rev.filter(r=>r.status===M.APPROVED);
+    const latest = rev.at(-1), active = allowed.length===1 ? allowed[0] : null;
+    const label = r => [r.rev,r.date,r.status,r.file?.name || 'без файла'].join(' · ');
+    add('Файлы и допуски',d.name,[
+      allowed.length>1 ? 'Конфликт допусков' : active ? 'Допуск · '+label(active) : 'Нет разрешённой редакции',
+      latest && latest!==active && 'Последняя запись · '+label(latest)
+    ].filter(Boolean).join('\n'),active?.file);
+  }
+  el.innerHTML = '<div class="card pad"><b>Память проекта</b><p class="s">Сводка по данным на устройстве. Для одноимённых параметров, узлов и материалов показана последняя запись. История сохранена в журнале.</p>'+
+    (warning ? '<p class="errors">'+esc(warning)+'</p>' : '')+
+    '<div class="btns"><button class="btn" id="memNew">+ Запись</button><button class="btn" id="memSave">Сводка TXT</button></div>'+
+    '<label class="field"><span>Сверить report.json или render.json с редакциями</span><input id="memReport" type="file" accept=".json"></label><div class="body" id="memResult"></div>'+
+    '<input type="search" id="memQuery" aria-label="Поиск по проекту" placeholder="Поиск по проекту" style="width:100%"></div><div id="memCards"></div>';
+  const list = $('memCards'), files = [];
+  function draw() {
+    files.length = 0;
+    const q = $('memQuery').value.trim().toLowerCase();
+    list.innerHTML = [...sections].map(([k,arr]) => {
+      const rows = arr.filter(x => (x.title+' '+x.body).toLowerCase().includes(q));
+      if (q && !rows.length) return '';
+      return '<details '+(q || k==='Паспорт' ? 'open':'')+'><summary style="padding:14px 4px;cursor:pointer"><b>'+k+' · '+rows.length+'</b></summary><div class="card">'+
+        (rows.map(x => '<div class="row"><div class="grow" style="overflow-wrap:anywhere"><div class="t">'+esc(x.title)+'</div><div class="s" style="white-space:pre-wrap">'+esc(x.body)+'</div>'+
+          (x.file ? '<button class="btn small" data-mem="'+(files.push(x.file)-1)+'">Открыть разрешённую редакцию</button>':'')+'</div></div>').join('') || '<div class="empty">Нет записей</div>')+'</div></details>';
+    }).join('') || '<p>Совпадений нет</p>';
+  }
+  draw();
+  $('memQuery').oninput = draw;
+  list.onclick = e => {
+    const b = e.target.closest('[data-mem]');
+    if (b) { const file=files[b.dataset.mem]; return openFile(file.path,file.name); }
+  };
+  function edit(kind='Паспорт',title='',note='') {
+    sheet('Запись проекта',select('kind','Раздел',groups,kind)+input('title','Параметр или название',title,'maxlength="460"')+
+      area('text','Значение, единицы, основание и источник',note,'maxlength="20000"')+
+      '<p class="s">Одноимённая запись обновит сводку. Статусы чертежей не изменятся.</p>', v => {
+        if (!v.title || !v.text) throw new Error('Заполните название и основание');
+        const item = {id:M.newId('k'),title:'['+v.kind+'] '+v.title,text:v.text,date:M.today(),author:me()};
+        return run(p.slug,{type:'upsert',file:'tasks.json',list:'decisions',item},'Память · '+item.title);
+      },'Записать');
+  }
+  $('memNew').onclick = () => edit();
+  $('memSave').onclick = () => {
+    const lines = ['Снимок проекта · '+p.slug+' · '+new Date().toISOString(),'Сверить допуски перед выдачей',warning];
+    for (const [k,rows] of sections) {
+      lines.push('\n'+k.toUpperCase());
+      for (const r of rows) lines.push(r.title+' — '+r.body);
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\n')],{type:'text/plain;charset=utf-8'}));
+    a.download = p.slug+'-memory.txt'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  };
+  $('memReport').onchange = async e => {
+    const file = e.target.files[0], out = $('memResult');
+    out.replaceChildren();
+    if (!file) return;
+    try {
+      if (file.size>2*1024*1024) throw Error();
+      const data = JSON.parse(await file.text()), check = Array.isArray(data);
+      const items = check ? data : [{SHA256:data.source.sha256,файл:data.source.filename,итог:data.views.length+' видов'}];
+      if (!items.length || items.length>500) throw Error();
+      const rows = items.map(i => {
+        const sha = String(i.SHA256 || '').toLowerCase();
+        if (!i.файл || !i.итог) throw Error();
+        const matches = /^[a-f0-9]{64}$/.test(sha) ? docs.flatMap(d => (d.revisions||[]).filter(r=>r.file?.sha256?.toLowerCase()===sha).map(r=>d.name+' · '+r.rev+' · '+r.status)) : [];
+        return {ok:matches.length===1,text:[i.файл+' — '+i.итог,sha,matches.join('\n') || 'Нет совпадения SHA-256',...(i.замечания || [])].join('\n')};
+      });
+      const note = rows.map(x=>x.text).join('\n\n');
+      out.textContent = 'Сверка по данным отчёта. Допуск не меняется.\n'+note;
+      out.style.overflowWrap='anywhere';
+      if (rows.every(x=>x.ok) && note.length<=20000) {
+        const b=document.createElement('button'); b.className='btn'; b.textContent='Подготовить запись';
+        b.onclick=()=>edit(check?'Контроль':'Визуализация',file.name,note); out.append(b);
+      }
+    } catch { out.textContent='Проверьте формат отчёта. Лимит 2 МБ и 500 строк.'; }
+  };
+}
+
 function projectBar(p, f) {
   const pj = f['project.json'] instanceof Error ? null : f['project.json'];
   setBar(pj?.name || p.slug, pj ? pj.status + (pj.customer ? ' · ' + pj.customer : '') : 'ошибка данных', '#/');
