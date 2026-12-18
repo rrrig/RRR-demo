@@ -213,6 +213,71 @@ async function run(slug, op, label) {
   } finally { setBusy(false); }
 }
 async function queue(op) { await C.put('outbox', null, op); S.outbox = await C.all('outbox'); banner(); }
+// Описание формируется из фактической разницы при записи, в том числе при повторе после конфликта.
+const journalNames = {
+  'project.json':'Паспорт','tasks.json':'Задачи и решения','cost.json':'Смета',
+  'documents.json':'Документы','sources.json':'Источники'
+};
+const journalFields = {name:'Название',status:'Статус',rev:'Редакция',format:'Формат',group:'Раздел',
+  qty:'Количество',unit:'Ед.',price:'Цена',overheadPct:'Накладные, %',marginPct:'Наценка, %',
+  assignee:'Исполнитель',due:'Срок',title:'Заголовок',parent:'Родитель',related:'Связи',type:'Тип',
+  customer:'Заказчик',text:'Текст',note:'Примечание',description:'Описание',url:'Ссылка',file:'Вложение',origin:'Источник'};
+function journalDiff(before, after) {
+  const output = [];
+  const short = x => String(x ?? '—').replace(/\s+/g,' ').slice(0,100);
+  function visit(a,b,label) {
+    if (!a || !b) {
+      const row = a || b || {};
+      output.push(label+' · '+(b?'добавлено':'удалено')+' · '+short(row.name || row.title || row.rev || row.id || label));
+      if (!b) return;
+      a = {};
+    }
+    const here = label+' · '+short(b.name || b.title || b.rev || b.id || '');
+    for (const [k,name] of Object.entries(journalFields)) {
+      if (JSON.stringify(a[k])===JSON.stringify(b[k])) continue;
+      // Не копируем описания, контакты, ссылки и тексты в метаданные Git.
+      if (['customer','text','note','description','url','file','origin'].includes(k)) {
+        output.push(here+' · '+name+' — изменение'); continue;
+      }
+      if (!a.id && ['title','rev','name'].includes(k) && !a[k]) continue;
+      output.push(here+' · '+name+' '+short(a[k])+' → '+short(b[k]));
+    }
+    for (const [key,name] of Object.entries({documents:'Документ',revisions:'Редакция',tasks:'Задача',decisions:'Решение',items:'Позиция',sources:'Источник'})) {
+      const prev = new Map((a[key]||[]).map(x=>[x.id,x]));
+      const next = new Map((b[key]||[]).map(x=>[x.id,x]));
+      for (const id of new Set([...prev.keys(),...next.keys()])) {
+        if (output.length>=32) return;
+        const x=prev.get(id), y=next.get(id);
+        if (JSON.stringify(x)!==JSON.stringify(y)) visit(x,y,key==='revisions'?here+' / '+name:name);
+      }
+    }
+  }
+  visit(before,after,'Данные');
+  return output;
+}
+function describeSave(slug) {
+  return async ({changes,read,files}) => {
+    const lines = [], seen = new Set(), dir = 'projects/'+slug+'/';
+    for (const c of changes) {
+      if (!c.path.startsWith(dir)) continue;
+      const path = c.path.slice(dir.length);
+      if (journalNames[path] && c.text) {
+        const previous = await read(c.path);
+        const delta = journalDiff(previous ? JSON.parse(previous) : null, JSON.parse(c.text));
+        if (delta.length) lines.push(...delta.map(s=>journalNames[path]+' · '+s));
+      } else {
+        const key = path.startsWith('chat/') ? 'Чат' : journalNames[path] || M.wholeOf(path) || path;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        lines.push(key==='Чат' ? 'Чат · новое сообщение' : (c.delete?'Удалено':files.has(c.path)?'Обновлено':'Добавлено')+' · '+key);
+      }
+    }
+    const brief = lines.slice(0,20);
+    if (lines.length>20) brief.push('Показаны первые 20 изменений. Полная версия сохранена в Git.');
+    return 'IGNIS-J1 '+slug+'\n'+brief.join('\n');
+  };
+}
+
 async function send(op) {
   const shas = {};
   const blobSha = async u => {
@@ -221,7 +286,7 @@ async function send(op) {
     if (!bytes) throw new Error('Файл для отправки не найден на телефоне');
     return (shas[u.key] = await S.client.createBlob(new Uint8Array(bytes)));
   };
-  await S.client.mutate(`[${op.author || me()}] ${op.label}`, ({ read, files }) => buildChanges(op.slug, op, read, blobSha, files));
+  await S.client.mutate(`[${op.author || me()}] ${op.label}`, ({ read, files }) => buildChanges(op.slug, op, read, blobSha, files), {describe: describeSave(op.slug)});
   for (const u of op.uploads || []) {
     const bytes = await C.get('uploads', u.key).catch(() => null);
     if (bytes && shas[u.key]) await C.put('blobs', shas[u.key], bytes).catch(() => {});
@@ -322,7 +387,7 @@ function route() {
     // Тот же открытый чат — обновляем только сообщения, чтобы не сбить набор текста и клавиатуру.
     if (S.chat && S.projects.has(S.chat.slug) && document.contains(S.chat.el)) { try { return S.chat.refresh(); } catch (e) { console.error(e); } }
     // Экраны, которые сами загружают данные, и экраны с начатым вводом фоновое обновление не трогает.
-    if (/^#\/(inbox\/\d|log|migrate|p\/[^/]+\/log)/.test(h)) return;
+    if (/^#\/(inbox\/\d|migrate)/.test(h)) return;
     const a = document.activeElement;
     if (a && v.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
   }
@@ -490,6 +555,11 @@ function memoryTab(p, f, el) {
     '<div class="btns"><button class="btn" id="memNew">+ Запись</button><button class="btn" id="memSave">Сводка TXT</button></div>'+
     '<label class="field"><span>Сверить report.json или render.json с редакциями</span><input id="memReport" type="file" accept=".json"></label><div class="body" id="memResult"></div>'+
     '<input type="search" id="memQuery" aria-label="Поиск по проекту" placeholder="Поиск по проекту" style="width:100%"></div><div id="memCards"></div>';
+  const journal = ['История облачных правок недоступна на момент выгрузки'];
+  const activity = document.createElement('section');
+  activity.innerHTML='<h2>Последние изменения</h2><p class="muted">История сохранений в облаке. Допуск и решения фиксируются отдельно.</p><div id="memJournal"></div>';
+  el.append(activity);
+  const historyReady = commitsList($('memJournal'),'projects/'+p.slug,p.slug,true,journal);
   const list = $('memCards'), files = [];
   function draw() {
     files.length = 0;
@@ -518,12 +588,14 @@ function memoryTab(p, f, el) {
       },'Записать');
   }
   $('memNew').onclick = () => edit();
-  $('memSave').onclick = () => {
+  $('memSave').onclick = async () => {
+    await Promise.race([historyReady,new Promise(resolve=>setTimeout(resolve,1500))]);
     const lines = ['Снимок проекта · '+p.slug+' · '+new Date().toISOString(),'Сверить допуски перед выдачей',warning];
     for (const [k,rows] of sections) {
       lines.push('\n'+k.toUpperCase());
       for (const r of rows) lines.push(r.title+' — '+r.body);
     }
+    lines.push('\nПОСЛЕДНИЕ ИЗМЕНЕНИЯ В ОБЛАКЕ',...journal);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\n')],{type:'text/plain;charset=utf-8'}));
     a.download = p.slug+'-memory.txt'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),60000);
@@ -1123,20 +1195,134 @@ function sourcesTab(p, f, el) {
 }
 
 // ---- Журнал ----
-async function commitsList(el, path, slug) {
-  if (S.offline || !S.client) { el.innerHTML = '<div class="card"><div class="empty">Журнал доступен при связи.</div></div>'; return; }
-  el.innerHTML = '<div class="card"><div class="empty">Загрузка…</div></div>';
-  try {
-    const list = await S.client.commits(path, 40);
-    el.innerHTML = `<div class="card">${list.map((c, i) => {
-      const msg = c.commit.message.split('\n')[0], who = M.authorOf(msg, c.commit.author?.name || c.author?.login);
-      return `<div class="row"><div class="grow"><div class="t" style="font-weight:500">${esc(msg.replace(/^\s*\[[^\]]+\]\s*/, ''))}</div><div class="chips">${chip(who, whoClass(who))}<span class="muted">${fmtTime(c.commit.author?.date)}</span></div></div>${slug && i ? `<button class="btn small" data-restore="${c.sha}">Вернуть</button>` : slug ? '<span class="muted">сейчас</span>' : ''}</div>`;
-    }).join('') || '<div class="empty">Пусто</div>'}</div>${slug ? '<p class="muted" style="margin:10px 4px">«Вернуть» восстанавливает весь проект (данные и файлы) к состоянию после выбранной правки. Это тоже новая правка — её можно отменить так же.</p>' : ''}`;
-    if (slug) el.onclick = e => { const b = e.target.closest('[data-restore]'); if (b) restoreProject(slug, b.dataset.restore); };
-  } catch (e) { el.innerHTML = `<div class="errors">${esc(e.message)}</div>`; }
+// Облачная история проекта. Одна запись на SHA, без копирования в согласованные решения.
+const historyRequests = new Map();
+function journalKey(client, path) {
+  return JSON.stringify(['journal1',client.owner,client.repo,client.branch,path]);
+}
+async function projectHistory(client, path, head, page, offline) {
+  const key = journalKey(client,path);
+  const old = page===1 ? await C.get('kv',key).catch(()=>null) : null;
+  if (offline || !head) {
+    if (old) return {...old,cached:true};
+    throw Error('Для первой загрузки журнала нужна связь.');
+  }
+  if (old && old.head===head) return old;
+  const id = JSON.stringify([key,head,page]);
+  if (historyRequests.has(id)) return historyRequests.get(id);
+  const task = (async()=>{
+    try {
+      const commits = await client.req('GET','/commits?sha='+encodeURIComponent(head)+'&path='+encodeURIComponent(path)+'&per_page=40&page='+page);
+      const rows = commits.map(c => {
+        const [subject,...body] = c.commit.message.split('\n');
+        const pr = /^Merge pull request #(\d+) from /.exec(subject);
+        const title = pr && body.find(x=>x.trim()) ? 'Предложение #'+pr[1]+' · '+body.find(x=>x.trim()).slice(0,320) : subject;
+        const marker = body.findIndex(x=>x.startsWith('IGNIS-J1 '));
+        const slug = marker<0 ? '' : body[marker].slice(9).trim();
+        const show = slug && (path==='projects' || path==='projects/'+slug);
+        return {sha:c.sha,title,who:M.authorOf(title,c.commit.author?.name || c.author?.login),
+          date:c.commit.committer?.date || c.commit.author?.date,
+          detail:show ? body.slice(marker+1).join('\n').slice(0,6000) : '',project:show ? slug : ''};
+      });
+      const value = {rows,head,more:commits.length===40};
+      if (page===1 && S.head?.commit===head && client===S.client) await C.put('kv',key,value).catch(()=>{});
+      return value;
+    } catch (e) {
+      if (old && isNetworkError(e)) return {...old,cached:true};
+      throw e;
+    }
+  })();
+  historyRequests.set(id,task);
+  try { return await task; } finally { historyRequests.delete(id); }
+}
+function journalTitle(r) {
+  return r.title.replace(/^\s*\[[^\]]+\]\s*/, '');
+}
+function journalDate(r) {
+  return r.date ? new Date(r.date).toLocaleString('ru-RU') : '';
+}
+function journalQueue(slug) {
+  const pending = slug ? pendingFor(slug) : S.outbox;
+  return pending.length ? '<div class="card pad"><b>Ожидают отправки · '+pending.length+'</b>'+
+    pending.map(o=>'<div class="s">'+esc((slug?'':o.slug+' · ')+o.label)+(o.error?' · ошибка':'')+'</div>').join('')+'</div>' : '';
+}
+async function commitsList(el, path, slug, compact=false, exported=[]) {
+  const client = S.client, head = S.head?.commit;
+  const live = () => el.isConnected && S.client===client && S.head?.commit===head;
+  const queue = journalQueue(slug);
+  if (!client) { el.innerHTML = queue+'<p>Подключите хранилище для загрузки журнала.</p>'; return; }
+  el.innerHTML = queue+'<p class="muted">Загрузка журнала…</p>';
+  const all = new Map();
+  let page=0, cached=false, more=false, term='';
+  function draw() {
+    const rows=[...all.values()];
+    const filtered=rows.filter(r=>[r.title,r.detail,r.who,r.project,r.sha].join(' ').toLowerCase().includes(term));
+    const visible=compact?filtered.slice(0,5):filtered;
+    const projectUrl = slug ? '#/p/'+encodeURIComponent(slug)+'/log' : '';
+    el.querySelector('[data-events]').innerHTML =
+      (cached ? '<p class="errors">Сохранённая копия. Новые правки могут отсутствовать.</p>' : '')+
+      '<div class="card">'+(visible.map(r=>{
+        const current = r===rows[0];
+        const back = !compact && slug && !current && !cached ?
+          '<button class="btn small" data-restore="'+esc(r.sha)+'">Вернуть</button>' : '';
+        const name = !slug && r.project ? (S.projects.get(r.project)?.files?.['project.json']?.name || r.project) : '';
+        return '<div class="row"><div class="grow" style="overflow-wrap:anywhere">'+
+          (name?'<div class="s">'+esc(name)+'</div>':'')+
+          '<div class="t">'+esc(journalTitle(r))+'</div><div class="s">'+esc(r.who)+' · '+esc(journalDate(r))+' · '+esc(r.sha.slice(0,7))+'</div>'+
+          (r.detail?'<div class="body" style="white-space:pre-wrap">'+esc(r.detail)+'</div>':'')+
+          (!compact && !cached ? '<button class="btn small" data-affected="'+esc(r.sha)+'">Какие файлы</button><div class="s" style="white-space:pre-wrap"></div>':'')+
+          '</div>'+back+'</div>';
+      }).join('') || '<div class="empty">Нет записей в выборке</div>')+'</div>'+
+      (compact?'<a class="btn" href="'+projectUrl+'">Весь журнал</a>':more&&!cached?'<button class="add" data-more>Показать более ранние</button>':'');
+  }
+  async function next() {
+    const data=await projectHistory(client,path,head,page+1,S.offline || !!S.error);
+    if (!live()) return;
+    page++; cached=!!data.cached; more=data.more;
+    for (const r of data.rows) all.set(r.sha,r);
+    if (page===1) {
+      el.innerHTML=queue+(compact?'':'<input type="search" aria-label="Поиск по журналу" placeholder="Поиск по загруженным записям" style="width:100%">')+
+        '<div data-events></div><div data-failure class="errors" hidden></div>'+
+        (slug&&!compact?'<p class="muted">«Вернуть» восстанавливает весь проект после выбранной правки. Восстановление создаёт новую запись.</p>':'');
+      if (!compact) el.querySelector('input').oninput=e=>{term=e.target.value.trim().toLowerCase();draw();};
+    }
+    exported.splice(0,exported.length,...(cached?['Сохранённая копия журнала']:[]),
+      ...[...all.values()].slice(0,5).map(r=>[journalDate(r),r.who,r.sha.slice(0,7),journalTitle(r),r.detail].filter(Boolean).join(' · ')));
+    draw();
+  }
+  try { await next(); } catch(e) { if(live()) el.innerHTML=queue+'<p class="errors">'+esc(e.message)+'</p>';return; }
+  if (!live()) return;
+  el.onclick=async e=>{
+    const b=e.target.closest('button');
+    if (!b || !live() || b.disabled) return;
+    e.stopPropagation();
+    if (b.dataset.restore && slug && !cached) return restoreProject(slug,b.dataset.restore);
+    b.disabled=true;
+    const error=el.querySelector('[data-failure]');
+    error.hidden=true;
+    try {
+      if (b.hasAttribute('data-more')) await next();
+      if (b.dataset.affected) {
+        const c=await client.commitInfo(b.dataset.affected);
+        if (!live()) return;
+        const names = new Set();
+        for (const f of c.files || []) {
+          for (const n of [f.filename,f.previous_filename]) {
+            if (!n?.startsWith(path+'/')) continue;
+            const relative=n.slice(path.length+1);
+            names.add(M.wholeOf(relative)||relative);
+          }
+        }
+        b.nextElementSibling.textContent=[...names].join('\n') || 'Список недоступен';
+        if ((c.files||[]).length>=300) b.nextElementSibling.textContent+='\nСписок может быть неполным.';
+        b.hidden=true;
+      }
+    } catch(ex) { error.hidden=false; error.textContent=ex.message; }
+    finally { b.disabled=false; }
+  };
 }
 function logTab(p, f, el) { commitsList(el, `projects/${p.slug}`, p.slug); }
-function logView(v) { setBar('Журнал', 'все правки во всех проектах'); commitsList(v, 'projects', null); }
+function logView(v) { setBar('Журнал', 'все правки во всех проектах'); v.innerHTML='<div id="allHistory"></div>'; commitsList($('allHistory'), 'projects', null); }
 async function restoreProject(slug, sha) {
   if (!confirm('Вернуть проект к этому состоянию? Более поздние изменения проекта будут отменены новой правкой.')) return;
   setBusy(true);
@@ -1149,7 +1335,7 @@ async function restoreProject(slug, sha) {
       for (const [path, e] of files) if (path.startsWith(dir) && !oldMap.has(path)) changes.push({ path, delete: true });
       for (const [path, s] of oldMap) if (files.get(path)?.sha !== s) changes.push({ path, sha: s });
       return changes;
-    });
+    }, {describe: describeSave(slug)});
     toast(done ? 'Проект возвращён' : 'Проект уже в этом состоянии'); if (done) await load();
   } catch (e) { toast(e.message, true); } finally { setBusy(false); }
 }
