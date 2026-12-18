@@ -120,7 +120,7 @@ export function createClient({ owner, repo, token, branch = 'main', fetch: f = g
 
   // Повторяемая запись: build(read) получает текущие данные и возвращает изменения.
   // Если основная ветка ушла вперёд (кто-то принял предложение ИИ), запись строится заново.
-  async function mutate(message, build, { attempts = 3 } = {}) {
+  async function mutate(message, build, { attempts = 3, describe } = {}) {
     for (let i = 0; ; i++) {
       const h = await head();
       const files = new Map((await tree(h.tree)).map(e => [e.path, e]));
@@ -134,7 +134,9 @@ export function createClient({ owner, repo, token, branch = 'main', fetch: f = g
         changes.push(c);
       }
       if (!changes.length) return null;
-      try { return await commit({ message, changes, parent: h }); }
+      const detail = describe ? await describe({changes, read, files}) : '';
+      const title = describe ? message.replace(/[\r\n]+/g,' ') : message;
+      try { return await commit({ message: detail ? title+'\n\n'+detail : title, changes, parent: h }); }
       catch (e) { if (e.status === 422 && i + 1 < attempts) continue; throw e; }
     }
   }
