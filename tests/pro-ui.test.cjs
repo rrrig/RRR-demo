@@ -16,7 +16,7 @@ test('без токена — экран настроек; после ввода
     assert.match(h.text(), /1 документ · 2 открытые задачи/);
     assert.equal(JSON.parse(h.w.localStorage.getItem('ignis-pro-settings')).token, 'tok');
     assert.deepEqual(h.errors, []);
-  } finally { h.close(); }
+  } finally { await h.idle(); await new Promise(resolve => setTimeout(resolve, 50)); h.close(); }
 });
 
 test('неверный токен — понятная ошибка', async () => {
@@ -24,7 +24,7 @@ test('неверный токен — понятная ошибка', async () =
   try {
     await until(() => !h.$('banner').hidden, 'баннер');
     assert.match(h.$('banner').textContent, /Токен не принят GitHub/);
-  } finally { h.close(); }
+  } finally { await h.idle(); await new Promise(resolve => setTimeout(resolve, 50)); h.close(); }
 });
 
 test('чат: сообщения трёх участников, отправка попадает в репозиторий, поле очищается', async () => {
@@ -39,13 +39,13 @@ test('чат: сообщения трёх участников, отправка
     assert.ok(view.querySelector('.msg.gpt'));
     assert.ok(view.querySelector('.quote'), 'цитата ответа');
     const before = chatFiles(h.gh).length;
-    h.$('msg').value = "@Claude проверь раскрой, it's #1"; h.$('msg').dispatchEvent(new h.w.Event('input'));
+    h.$('msg').value = "@Kimi проверь раскрой, it's #1"; h.$('msg').dispatchEvent(new h.w.Event('input'));
     h.$('composer').requestSubmit();
     assert.equal(h.$('msg').value, '', 'поле очищено сразу');
     await until(() => chatFiles(h.gh).length === before + 1, 'сообщение в репозитории');
     const file = chatFiles(h.gh).find(p => p.includes('-dmitriy-m-') && !p.includes('2c7e9a1f4b06'));
     const msg = h.gh.json(file);
-    assert.equal(msg.author, 'Дмитрий'); assert.deepEqual(msg.mentions, ['Claude']); assert.equal(msg.text, "@Claude проверь раскрой, it's #1");
+    assert.equal(msg.author, 'Дмитрий'); assert.deepEqual(msg.mentions, ['Kimi']); assert.equal(msg.text, "@Kimi проверь раскрой, it's #1");
     assert.match(h.gh.log()[0].message, /^\[Дмитрий\] Сообщение в чате/);
     await until(() => h.$('view').querySelectorAll('.msg').length === 4, '4 сообщения');
     assert.equal(h.$('msg').value, '', 'после обновления черновик не вернулся');
@@ -58,7 +58,7 @@ test('чат: сообщения трёх участников, отправка
     await until(() => h.text().includes('Готово, раскрой'), 'ответ Claude');
     assert.equal(h.$('composer'), composer, 'поле ввода то же самое'); assert.equal(h.$('msg').value, 'черновик');
     assert.deepEqual(h.errors, []);
-  } finally { h.close(); }
+  } finally { await h.idle(); await new Promise(resolve => setTimeout(resolve, 50)); h.close(); }
 });
 
 test('без связи: изменения в очереди, при появлении связи отправляются', async () => {
@@ -83,7 +83,7 @@ test('без связи: изменения в очереди, при появл
     assert.ok(h.gh.json(P + 'tasks.json').tasks.some(t => t.title === 'Купить трубу' && t.due === '2026-11-25'));
     assert.ok(chatFiles(h.gh).some(p => h.gh.json(p).text === 'Пишу без связи'));
     assert.deepEqual(h.errors, []);
-  } finally { h.close(); }
+  } finally { await h.idle(); await new Promise(resolve => setTimeout(resolve, 50)); h.close(); }
 });
 
 test('задача: очищенные срок и подробности удаляются из файла', async () => {
@@ -96,7 +96,7 @@ test('задача: очищенные срок и подробности уда
     await until(() => h.gh.json(P + 'tasks.json').tasks[0].status === 'В работе', 'сохранено');
     const t = h.gh.json(P + 'tasks.json').tasks[0];
     assert.ok(!('due' in t) && !('note' in t), JSON.stringify(t));
-  } finally { h.close(); }
+  } finally { await h.idle(); await new Promise(resolve => setTimeout(resolve, 50)); h.close(); }
 });
 
 test('ошибка данных не выдаётся за отсутствие связи', async () => {
@@ -109,7 +109,7 @@ test('ошибка данных не выдаётся за отсутствие 
     await until(() => /Редакция R01 уже есть/.test(h.$('toast').textContent), 'сообщение об ошибке');
     assert.equal(h.$('banner').hidden, true, 'нет баннера «нет связи»');
     assert.equal(h.$('sheet').hidden, false, 'форма не закрылась');
-  } finally { h.close(); }
+  } finally { await h.idle(); await new Promise(resolve => setTimeout(resolve, 50)); h.close(); }
 });
 
 test('предложения ИИ: список, просмотр, принять', async () => {
@@ -129,5 +129,43 @@ test('предложения ИИ: список, просмотр, принят�
     await until(() => h.gh.pulls[0].merged, 'принято');
     assert.match(h.gh.log()[0].message, /^\[Дмитрий\] Принято предложение #1 от ChatGPT: Цены поставщиков$/);
     assert.equal(h.gh.json(P + 'cost.json').items[0].price, 98);
-  } finally { h.close(); }
+  } finally { await h.idle(); await new Promise(resolve => setTimeout(resolve, 50)); h.close(); }
+});
+
+test('Kimi в чате и задачах, сохранены исторические авторы', async () => {
+  const h = await launch();
+  try {
+    await h.go('#/p/primer-ograzhdenie/chat','Беру раскрой');
+    const view=h.$('view');
+    assert.ok(view.querySelector('.msg.claude'));
+    assert.equal(view.querySelector('[data-at="@Claude "]'),null);
+    view.querySelector('[data-at="@Kimi "]').click();
+    assert.equal(h.$('msg').value,'@Kimi ');
+    h.$('manual').click();
+    assert.ok(h.$('sheetBody').querySelector('a[href="https://www.kimi.com/"]'));
+    assert.ok(!h.$('sheetBody').textContent.includes('Claude'));
+    h.$('sheet').querySelector('[data-close]').click();
+    await h.go('#/p/primer-ograzhdenie/tasks','Новая задача');
+    h.$('addTask').click();
+    const names=[...h.$('sheetBody').querySelectorAll('[name=assignee] option')].map(x=>x.textContent);
+    assert.ok(names.includes('Kimi') && names.includes('ChatGPT') && !names.includes('Claude'));
+  } finally { await h.idle(); await new Promise(resolve => setTimeout(resolve, 50)); h.close(); }
+});
+
+test('новые обращения адресованы только действующим участникам', async () => {
+  const h=await launch();
+  try {
+    await h.idle();
+    await h.go('#/p/primer-ograzhdenie/chat','Беру раскрой');
+    for (const [text,expected] of [['@Кими',['Kimi']],['@все',['Kimi','ChatGPT']],['@all @Kimi',['Kimi','ChatGPT']],['@Claude @gpt',['ChatGPT']]]) {
+      h.$('msg').value=text;
+      h.$('msg').dispatchEvent(new h.w.Event('input'));
+      h.$('composer').requestSubmit();
+      const saved=()=>chatFiles(h.gh).map(p=>h.gh.json(p)).find(m=>m.text===text);
+      await until(saved,'сохранение обращения');
+      assert.deepEqual(saved().mentions,expected);
+      await h.idle();
+    }
+    await h.go('#/');
+  } finally { await h.idle(); await new Promise(resolve => setTimeout(resolve, 50)); h.close(); }
 });

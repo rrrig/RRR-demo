@@ -4,11 +4,11 @@
 // GitHub Pages) — открывается последняя сохранённая. Данные проектов здесь не хранятся:
 // они в IndexedDB приложения (pro/cache.js). Запросы к другим сайтам (api.github.com и др.)
 // не перехватываются.
-const CACHE = 'ignis-pro-shell-v4';
+const CACHE = 'ignis-pro-shell-v5';
 const SHELL = [
   './',
-  './pro/app.js?v=0.13.0',
-  './pro/styles.css?v=0.13.0',
+  './pro/app.js?v=0.15.0',
+  './pro/styles.css?v=0.15.0',
   './pro/model.js',
   './pro/github.js',
   './pro/ops.js',

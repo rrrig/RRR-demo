@@ -194,7 +194,7 @@ code{font:13px ui-monospace,Menlo,monospace;background:#eef1f5;border-radius:5px
 .composer .quick{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
 .composer .quick::-webkit-scrollbar{display:none}
 .composer .quick button{flex:none;border:0;border-radius:14px;padding:5px 10px;background:#e2e6ec;color:var(--navy);font-size:13px;font-weight:600;cursor:pointer}
-.composer .quick button[data-at="@Claude "]{color:var(--claude)}
+.composer .quick button[data-at="@Kimi "]{color:#3459bd}
 .composer .quick button[data-at="@ChatGPT "]{color:var(--gpt)}
 .composer .line{display:flex;align-items:flex-end;gap:8px}
 .composer textarea{flex:1;border:1px solid var(--line);border-radius:20px;padding:9px 14px;font-size:16px;resize:none;max-height:160px;background:#fff;line-height:1.35}
@@ -236,3 +236,5 @@ details.card{margin-top:10px}
 .row[data-st="Архив"] .t{color:var(--muted)}
 .tiles+h2{margin-top:22px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.chip.kimi{background:#e8efff;color:#274dad}.msg.kimi .who{color:#3459bd}.msg.kimi .bubble{border-left:3px solid #3459bd}

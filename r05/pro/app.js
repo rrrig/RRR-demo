@@ -1,4 +1,4 @@
-// ИГНИС ПРО — совместная работа над проектами: Дмитрий, Claude и ChatGPT.
+// ИГНИС ПРО — совместная работа над проектами: Дмитрий, Kimi и ChatGPT.
 // Данные — в закрытом репозитории GitHub; копия и очередь изменений — на телефоне.
 import * as M from './model.js';
 import { createClient, isNetworkError, isTemporaryError } from './github.js';
@@ -7,7 +7,7 @@ import * as C from './cache.js';
 import { makeZip } from './zip.js';
 import { splitBlob, assembleParts, groupParts, needsParts } from './bigfile.js';
 
-const VERSION = '0.13.0';
+const VERSION = '0.15.0';
 const SETTINGS_KEY = 'ignis-pro-settings';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,7 +21,7 @@ const pluralWord = (n, a, b, c) => { const m10 = n % 10, m100 = n % 100; return 
 const plural = (n, a, b, c) => n + ' ' + pluralWord(n, a, b, c);
 // Имя файла для репозитория: только [a-z0-9._-], первым — буква или цифра (как требует tools/validate.mjs).
 const repoName = n => { const s = M.safeFileName(n).replace(/^[._-]+/, ''); return s && !s.startsWith('.') ? s : 'file' + (s || ''); };
-const whoClass = a => (/claude/i.test(a) ? 'claude' : /chatgpt|gpt/i.test(a) ? 'gpt' : /бот/i.test(a) ? '' : 'me');
+const whoClass = a => (/kimi|кими/i.test(a) ? 'kimi' : /claude/i.test(a) ? 'claude' : /chatgpt|gpt/i.test(a) ? 'gpt' : /бот/i.test(a) ? '' : 'me');
 const chip = (text, cls = '') => `<span class="chip ${cls}">${esc(text)}</span>`;
 const statusCls = s => ({ 'Разрешено к выдаче': 'gold', 'На проверке': 'amber', 'Архив': '', 'Готово': 'green', 'В работе': 'amber', 'Открыта': '', 'Сдан': 'green', 'Пауза': 'amber', 'Идея': '' }[s] ?? '');
 
@@ -368,7 +368,17 @@ const field = (label, html) => `<label class="field"><span>${label}</span>${html
 const input = (name, label, value = '', attrs = '') => field(label, `<input name="${name}" value="${esc(value)}" ${attrs}>`);
 const area = (name, label, value = '', attrs = '') => field(label, `<textarea name="${name}" ${attrs}>${esc(value)}</textarea>`);
 const select = (name, label, options, value) => field(label, `<select name="${name}">${options.map(o => `<option${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`);
-const people = () => [...new Set([me(), ...M.AUTHORS])];
+// Действующий состав отделён от исторических авторов и старых назначений.
+const assistants = ['Kimi', 'ChatGPT'];
+const people = () => [...new Set([me(), 'Дмитрий', ...assistants])];
+function activeMentions(text) {
+  const tags = new Set(Array.from(text.matchAll(/(?:^|[^\p{L}\p{N}_.@])@([\p{L}\p{N}_]+)/gu), m => m[1].toLowerCase()));
+  if (tags.has('все') || tags.has('all')) return [...assistants];
+  const result = [];
+  if (tags.has('kimi') || tags.has('кими')) result.push('Kimi');
+  if (['chatgpt','gpt','чатгпт','джипити'].some(tag=>tags.has(tag))) result.push('ChatGPT');
+  return result;
+}
 
 // ---------------- Навигация ----------------
 function setBar(title, sub = '', back = null) {
@@ -475,7 +485,7 @@ function projectsView(v) {
         <span class="chev">›</span></a>`;
     }).join('') + pendingNew.map(o => `<div class="row"><div class="grow"><div class="t">${esc(o.files['project.json'].name)}</div><div class="chips">${chip(o.error ? '⚠ ' + o.error : '⏳ создаётся — отправится при связи', o.error ? 'red' : 'amber')}</div></div></div>`).join('');
     $('plist').innerHTML = `
-      ${rows ? `<div class="card">${rows}</div>` : `<div class="card"><div class="empty">${S.busy && !S.projects.size ? 'Загрузка проектов…' : q ? 'Ничего не найдено.' : S.offline && !S.syncedAt ? 'Здесь появятся проекты из репозитория.' : 'Проектов пока нет. Создайте первый — и позовите Claude и ChatGPT в его чат.'}</div></div>`}
+      ${rows ? `<div class="card">${rows}</div>` : `<div class="card"><div class="empty">${S.busy && !S.projects.size ? 'Загрузка проектов…' : q ? 'Ничего не найдено.' : S.offline && !S.syncedAt ? 'Здесь появятся проекты из репозитория.' : 'Проектов пока нет. Создайте первый — и позовите Kimi и ChatGPT в его чат.'}</div></div>`}
       ${broken.length ? `<div class="errors" style="margin-top:12px">Не прочитаны папки: ${broken.map(p => esc(p.slug)).join(', ')}. Посмотрите предложения или попросите ИИ исправить.</div>` : ''}`;
   };
   renderList();
@@ -649,7 +659,7 @@ function chatTab(p, f, el) {
   el.innerHTML = `<div class="chat" id="chatList"></div>
     <form class="composer" id="composer">
       <div id="replyBox" class="replybox" hidden></div>
-      <div class="quick"><button type="button" data-at="@Claude ">@Claude</button><button type="button" data-at="@ChatGPT ">@ChatGPT</button><button type="button" data-at="@все ">@все</button><button type="button" id="manual">Позвать вручную</button></div>
+      <div class="quick"><button type="button" data-at="@Kimi ">@Kimi</button><button type="button" data-at="@ChatGPT ">@ChatGPT</button><button type="button" data-at="@все ">@все</button><button type="button" id="manual">Позвать вручную</button></div>
       <div class="line">
         <label class="clip" aria-label="Приложить файлы">📎<input type="file" id="attach" multiple hidden></label>
         <textarea id="msg" rows="1" placeholder="Сообщение…" enterkeyhint="enter"></textarea>
@@ -681,7 +691,7 @@ function chatTab(p, f, el) {
         <div class="text">${linkify(m.text || '')}</div>
         ${(m.files || []).map(x => `<button type="button" class="att" data-open="${esc(x.path)}" data-name="${esc(x.name)}">📎 ${esc(x.name)} · ${fmtSize(x.size || 0)}</button>`).join('')}
         <div class="meta">${m._pending ? (m._err ? '⚠ ' + esc(m._err) : '⏳ ждёт отправки') : m._pr ? `в предложении <a href="#/inbox/${m._pr}">#${m._pr}</a>` : fmtClock(m.date)}${mine || m._pending || m._bad ? '' : ` · <button type="button" class="lnk" data-reply="${esc(m.id)}">ответить</button>`}</div></div></div>`;
-    }).join('') : `<div class="intro"><b>Чат проекта «${esc(pj?.name || p.slug)}»</b><br>Здесь работаем втроём. Напишите задачу и позовите <b>@Claude</b>, <b>@ChatGPT</b> или <b>@все</b>. Файлы прикладываются скрепкой.</div>`;
+    }).join('') : `<div class="intro"><b>Чат проекта «${esc(pj?.name || p.slug)}»</b><br>Здесь работаем втроём. Напишите задачу и позовите <b>@Kimi</b>, <b>@ChatGPT</b> или <b>@все</b>. Файлы прикладываются скрепкой.</div>`;
     fit();
     if (stick || msgs.length > lastCount && msgs.at(-1)?.author === me()) toBottom();
     lastCount = msgs.length;
@@ -724,7 +734,7 @@ function chatTab(p, f, el) {
       const files = [], uploads = [];
       const id = M.newId('m');
       for (const file of files0) { const st = await stageFile(file, 'chat', p.slug, id); files.push(st.ref); uploads.push(...st.uploads); }
-      const msg = M.newChatMessage({ author: me(), text: text || 'Файлы', files, mentions: M.mentionsIn(text), replyTo: reply0 || undefined });
+      const msg = M.newChatMessage({ author: me(), text: text || 'Файлы', files, mentions: activeMentions(text), replyTo: reply0 || undefined });
       msg.id = id;
       ok = await run(p.slug, { type: 'chat', message: msg, uploads }, `Сообщение в чате «${pj?.name || p.slug}»`);
     } catch (err) { toast(err.message, true); }
@@ -764,11 +774,11 @@ function keyboardOffset() {
 window.visualViewport?.addEventListener('resize', () => { if (document.body.classList.contains('typing')) keyboardOffset(); });
 function manualHelp(p, pj) {
   const repo = `${S.settings.owner}/${S.settings.repo}`;
-  const prompt = `Работаем над проектом «${pj?.name || p.slug}» в GitHub-репозитории ${repo}, папка projects/${p.slug}/. Прочитай AGENTS.md и последние сообщения в projects/${p.slug}/chat/. Ответь в чат проекта по правилам AGENTS.md (новый файл сообщения), а изменения файлов проекта оформи как предложение (pull request).`;
-  sheet('Позвать ИИ вручную', `<p class="muted">Если автоматический ответ не настроен или нет ответа — скопируйте задание и вставьте его в приложение Claude или ChatGPT. Оба ИИ работают с одним и тем же репозиторием и видят сообщения друг друга.</p>
+  const prompt = `Работаем над проектом «${pj?.name || p.slug}» в GitHub-репозитории ${repo}, папка projects/${p.slug}/. Если у тебя нет доступа, сообщи об этом. При наличии доступа прочитай AGENTS.md и последние сообщения в projects/${p.slug}/chat/. Ответь в чат проекта по правилам AGENTS.md (новый файл сообщения), а изменения файлов проекта оформи как предложение (pull request).`;
+  sheet('Позвать ИИ вручную', `<p class="muted">Упоминание остаётся в чате проекта. Кнопка открывает сайт без передачи задания. Вставьте скопированный текст вручную, если у выбранного помощника есть доступ к проекту.</p>
     <pre class="prompt" id="prompt">${esc(prompt)}</pre>
     <div class="btns full"><button type="button" class="btn primary" id="copyPrompt">Скопировать</button></div>
-    <div class="btns full" style="margin-top:8px"><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Открыть Claude</a><a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener">Открыть ChatGPT</a></div>`);
+    <div class="btns full" style="margin-top:8px"><a class="btn" href="https://www.kimi.com/" target="_blank" rel="noopener noreferrer">Открыть Kimi</a><a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener">Открыть ChatGPT</a></div>`);
   $('copyPrompt').onclick = async () => { try { await navigator.clipboard.writeText(prompt); toast('Задание скопировано'); } catch { toast('Выделите текст и скопируйте вручную', true); } };
 }
 
@@ -1108,7 +1118,7 @@ function tasksTab(p, f, el) {
     // Пустые «Срок» и «Подробности» передаём как null — при сохранении поле удаляется из задачи.
     const item = { id: x?.id || M.newId('t'), title: v.title, assignee: v.assignee, status: v.status, created: x?.created || M.today(), author: x?.author || me(), due: v.due || null, note: v.note || null };
     return run(p.slug, { type: 'upsert', file: 'tasks.json', list: 'tasks', item }, `${x ? 'Изменена' : 'Новая'} задача «${v.title}»`).then(async ok => {
-      if (ok && !x && (v.assignee === 'Claude' || v.assignee === 'ChatGPT') && confirm(`Отправить задачу в чат проекта с обращением к ${v.assignee}?`)) {
+      if (ok && !x && assistants.includes(v.assignee) && confirm(`Отправить задачу в чат проекта с обращением к ${v.assignee}?`)) {
         const msg = M.newChatMessage({ author: me(), text: `@${v.assignee} новая задача: ${v.title}${v.note ? '\n' + v.note : ''}${v.due ? '\nСрок: ' + fmtDate(v.due) : ''}`, mentions: [v.assignee] });
         await run(p.slug, { type: 'chat', message: msg }, `Задача для ${v.assignee} в чате`);
       }
@@ -1350,9 +1360,9 @@ function prRow(pr) {
     <div class="chips">${chip(who, whoClass(who))}${names.map(n => chip(n)).join('')}${checkChip(info?.check)}<span class="muted">#${pr.number} · ${fmtTime(pr.created_at)}</span></div></div><span class="chev">›</span></a>`;
 }
 function inboxView(v) {
-  setBar('Предложения', 'изменения от Claude и ChatGPT');
+  setBar('Предложения', 'изменения от Kimi и ChatGPT');
   if (S.offline) { v.innerHTML = '<div class="card"><div class="empty">Предложения доступны при связи.</div></div>'; return; }
-  v.innerHTML = `<div class="card">${S.pulls.length ? S.pulls.map(prRow).join('') : '<div class="empty">Новых предложений нет. Когда Claude или ChatGPT предложат изменения, они появятся здесь — вы принимаете или отклоняете их одной кнопкой.</div>'}</div>
+  v.innerHTML = `<div class="card">${S.pulls.length ? S.pulls.map(prRow).join('') : '<div class="empty">Новых предложений нет. Когда Kimi или ChatGPT предложат изменения, они появятся здесь — вы принимаете или отклоняете их одной кнопкой.</div>'}</div>
     <p class="muted" style="margin:10px 4px">ИИ не меняет основную версию сам: каждое изменение ждёт вашего решения. Принятое можно вернуть через «Журнал».</p>`;
 }
 async function pullView(n, v) {
@@ -1393,7 +1403,7 @@ async function settingsView(v) {
   setBar('Настройки', 'версия ' + VERSION);
   const st = S.settings, est = await C.usage();
   v.innerHTML = `
-    ${st.token ? '' : `<div class="hero"><h1>ИГНИС ПРО</h1><div class="muted">Проекты, чат и файлы — вместе с Claude и ChatGPT. Данные хранятся в вашем закрытом репозитории GitHub, копия — на телефоне.</div></div>`}
+    ${st.token ? '' : `<div class="hero"><h1>ИГНИС ПРО</h1><div class="muted">Проекты, чат и файлы — вместе с Kimi и ChatGPT. Данные хранятся в вашем закрытом репозитории GitHub, копия — на телефоне.</div></div>`}
     <h2>Подключение к хранилищу</h2>
     <form class="card pad" id="conn">
       <div class="two">${input('owner', 'Владелец', st.owner, 'autocapitalize="off" autocorrect="off"')}${input('repo', 'Репозиторий', st.repo, 'autocapitalize="off" autocorrect="off"')}</div>
@@ -1442,7 +1452,7 @@ async function settingsView(v) {
       const info = await S.client.repoInfo();
       const perm = info.permissions || {};
       S.connMsg = `<span class="ok">✓ Подключено: <b>${esc(info.full_name)}</b>${info.private ? ' (закрытый)' : ''}</span>${info.private ? '' : '<br><span class="bad">Репозиторий открытый — сделайте его закрытым (Settings → General → Danger Zone).</span>'}${perm.push === false ? '<br><span class="bad">У токена нет права записи.</span>' : ''}`;
-      try { await S.client.head(); } catch (err) { if (err.status === 404 || err.status === 409) S.connMsg += '<br>Репозиторий пустой — Claude заполнит его структурой и правилами.'; }
+      try { await S.client.head(); } catch (err) { if (err.status === 404 || err.status === 409) S.connMsg += '<br>Репозиторий пустой. Для начала работы добавьте структуру проекта.'; }
       out.innerHTML = S.connMsg;
       if (first) location.hash = '#/';
       load();
